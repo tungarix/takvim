@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .saf import IZINLI_SUNUCULAR, Yayin, adres_uygun, yayin_coz
+from .saf import DEPO, ESKI_DEPO, IZINLI_SUNUCULAR, Yayin, adres_uygun, yayin_coz
 
 __all__ = ["Ag", "GuncellemeHatasi"]
 
@@ -45,14 +45,17 @@ class Ag:
 
     def __init__(
         self,
-        depo: str = "tungarix/takvim",
+        depo: str = DEPO,
         surum: str = "",
         *,
+        eski_depo: str | None = ESKI_DEPO,
         api_taban: str = "https://api.github.com",
         ek_sunucular: frozenset[str] = frozenset(),
         zaman_asimi: float = 10.0,
     ) -> None:
         self.depo = depo
+        self.eski_depo = eski_depo if eski_depo and eski_depo.lower() != depo.lower() else None
+        self.depolar: tuple[str, ...] = (depo, self.eski_depo) if self.eski_depo else (depo,)
         self.surum = surum
         self.api_taban = api_taban.rstrip("/")
         self.ek_sunucular = ek_sunucular
@@ -62,7 +65,7 @@ class Ag:
     # -- iç ------------------------------------------------------------------
 
     def _istek(self, url: str, baslik: dict[str, str] | None = None):
-        if not adres_uygun(url, self.depo, self.ek_sunucular):
+        if not adres_uygun(url, self.depolar, self.ek_sunucular):
             raise GuncellemeHatasi("adres_izinsiz", url)
         basliklar = {"User-Agent": f"Takvim/{self.surum}"} | (baslik or {})
         return self._acici.open(
@@ -86,26 +89,33 @@ class Ag:
         baslik = {"Accept": "application/vnd.github+json"}
         if etag:
             baslik["If-None-Match"] = etag
-        url = f"{self.api_taban}/repos/{self.depo}/releases/latest"
-        try:
-            with self._istek(url, baslik) as yanit:
-                ham = yanit.read(_MAKS_JSON + 1)
-                yeni_etag = yanit.headers.get("ETag")
-        except urllib.error.HTTPError as hata:
-            if hata.code == 304:
-                return "degismedi", None, etag
-            if hata.code == 404:
-                return "yok", None, None
-            raise GuncellemeHatasi(self._hata_kodu(hata), f"HTTP {hata.code}") from hata
-        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as hata:
-            raise GuncellemeHatasi("ag_hatasi", type(hata).__name__) from hata
+        ham = b""
+        yeni_etag = None
+        for i, depo in enumerate(self.depolar):
+            url = f"{self.api_taban}/repos/{depo}/releases/latest"
+            try:
+                with self._istek(url, baslik) as yanit:
+                    ham = yanit.read(_MAKS_JSON + 1)
+                    yeni_etag = yanit.headers.get("ETag")
+                break
+            except urllib.error.HTTPError as hata:
+                if hata.code == 304:
+                    return "degismedi", None, etag
+                if hata.code == 404:
+                    # Taşımadan önce birincil depo yok: yedek depo bir kez denenir.
+                    if i + 1 < len(self.depolar):
+                        continue
+                    return "yok", None, None
+                raise GuncellemeHatasi(self._hata_kodu(hata), f"HTTP {hata.code}") from hata
+            except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as hata:
+                raise GuncellemeHatasi("ag_hatasi", type(hata).__name__) from hata
         if len(ham) > _MAKS_JSON:
             raise GuncellemeHatasi("bozuk_yanit", "yanıt çok büyük")
         try:
             veri = json.loads(ham.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as hata:
             raise GuncellemeHatasi("bozuk_yanit", "geçersiz JSON") from hata
-        yayin = yayin_coz(veri, self.depo, self.ek_sunucular)
+        yayin = yayin_coz(veri, self.depolar, self.ek_sunucular)
         return ("yeni", yayin, yeni_etag) if yayin else ("yok", None, yeni_etag)
 
     def metin_indir(self, url: str) -> str:
@@ -173,7 +183,7 @@ class _Yonlendirme(urllib.request.HTTPRedirectHandler):
         self._ag = ag
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not adres_uygun(newurl, self._ag.depo, self._ag.ek_sunucular):
+        if not adres_uygun(newurl, self._ag.depolar, self._ag.ek_sunucular):
             raise urllib.error.URLError(f"izinsiz yönlendirme: {newurl}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 

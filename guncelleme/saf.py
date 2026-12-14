@@ -8,10 +8,14 @@ adres, hangi dosya adı, hangi boyut) tek yerde, burada.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 __all__ = [
+    "DEPO",
+    "DEPOLAR",
+    "ESKI_DEPO",
     "IZINLI_SUNUCULAR",
     "MAKS_EXE_BAYT",
     "EXE_ADI",
@@ -23,6 +27,11 @@ __all__ = [
     "surum_coz",
     "yayin_coz",
 ]
+
+# Birincil depo yeni organizasyon; taşımadan önce ve geçişte eski depo da kabul edilir.
+DEPO = "Aktenak/takvim"
+ESKI_DEPO = "tungarix/takvim"
+DEPOLAR = (DEPO, ESKI_DEPO)
 
 EXE_ADI = "Takvim.exe"
 OZET_ADI = "SHA256SUMS.txt"
@@ -70,8 +79,8 @@ class Yayin:
     sayfa_url: str
 
 
-def adres_uygun(url: object, depo: str, ek_sunucular: frozenset[str]) -> bool:
-    """https + izinli sunucu; github.com'da yol bu deponun release'i olmalı."""
+def adres_uygun(url: object, depo: str | Iterable[str], ek_sunucular: frozenset[str]) -> bool:
+    """https + izinli sunucu; github.com'da yol kabul edilen depoların release'i olmalı."""
     if not isinstance(url, str) or not url.isascii() or any(c.isspace() or ord(c) < 32 or c == "\\" for c in url):
         return False  # boşluk/sekme/CRLF/ters eğik çizgi: ayrıştırıcılar farklı yorumlar
     try:
@@ -90,11 +99,13 @@ def adres_uygun(url: object, depo: str, ek_sunucular: frozenset[str]) -> bool:
     if ".." in yol.split("/") or "%2e" in yol or "%5c" in yol or "%2f" in yol:
         return False  # yol çıkışı / kodlanmış ayraç
     if sunucu == "github.com":
-        return p.path.startswith(f"/{depo}/releases/")
+        depolar = (depo,) if isinstance(depo, str) else depo
+        # GitHub sahip/depo adları büyük/küçük harfe duyarsız.
+        return any(d and yol.startswith(f"/{d.lower()}/releases/") for d in depolar)
     return True
 
 
-def yayin_coz(veri: object, depo: str, ek_sunucular: frozenset[str] = frozenset()) -> Yayin | None:
+def yayin_coz(veri: object, depo: str | Iterable[str], ek_sunucular: frozenset[str] = frozenset()) -> Yayin | None:
     """`releases/latest` JSON'unu doğrular; uygun değilse None (sessizce teklif yok).
 
     Reddedilenler: sözlük olmayan gövde, taslak/ön sürüm, kararlı X.Y.Z olmayan
@@ -119,12 +130,14 @@ def yayin_coz(veri: object, depo: str, ek_sunucular: frozenset[str] = frozenset(
     boyut = exe.get("size")
     if not isinstance(boyut, int) or isinstance(boyut, bool) or not 0 < boyut <= MAKS_EXE_BAYT:
         return None
+    depolar = (depo,) if isinstance(depo, str) else tuple(depo)
     exe_url, ozet_url = exe.get("browser_download_url"), ozet.get("browser_download_url")
     sayfa = veri.get("html_url")
-    if not all(adres_uygun(u, depo, ek_sunucular) for u in (exe_url, ozet_url)):
+    if not all(adres_uygun(u, depolar, ek_sunucular) for u in (exe_url, ozet_url)):
         return None
-    if not adres_uygun(sayfa, depo, ek_sunucular):
-        sayfa = f"https://github.com/{depo}/releases"
+    if not adres_uygun(sayfa, depolar, ek_sunucular):
+        # Taşımadan önce birincil 404 verir; sonra GitHub eski adresi yönlendirir.
+        sayfa = f"https://github.com/{depolar[-1] if depolar else ESKI_DEPO}/releases"
     return Yayin(
         surum=".".join(str(n) for n in sayi),
         exe_url=exe_url,  # type: ignore[arg-type]

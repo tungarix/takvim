@@ -87,7 +87,7 @@ class Guncelleyici:
         if not 0 < yayin.exe_boyut <= MAKS_EXE_BAYT:
             return None
         if not all(
-            adres_uygun(u, self.ag.depo, self.ag.ek_sunucular)
+            adres_uygun(u, self.ag.depolar, self.ag.ek_sunucular)
             for u in (yayin.exe_url, yayin.ozet_url, yayin.sayfa_url)
         ):
             return None

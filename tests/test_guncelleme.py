@@ -24,6 +24,9 @@ from guncelleme import kurulum
 from guncelleme.ag import Ag, GuncellemeHatasi
 from guncelleme.hizmet import Guncelleyici
 from guncelleme.saf import (
+    DEPO,
+    DEPOLAR,
+    ESKI_DEPO,
     MAKS_EXE_BAYT,
     daha_yeni_mi,
     ozet_coz,
@@ -31,7 +34,6 @@ from guncelleme.saf import (
     yayin_coz,
 )
 
-DEPO = "tungarix/takvim"
 YENI_EXE = b"MZ-yeni-surum" * 1000
 ESKI_EXE = b"MZ-eski-surum" * 1000
 
@@ -61,11 +63,11 @@ def test_taninmayan_surum_teklif_edilmez(kotu):
 # release çözümleme
 # ---------------------------------------------------------------------------
 
-def _release(**degisiklik):
-    taban = "https://github.com/tungarix/takvim/releases/download/v1.10.0"
+def _release(depo: str = DEPO, **degisiklik):
+    taban = f"https://github.com/{depo}/releases/download/v1.10.0"
     veri = {
         "tag_name": "v1.10.0", "draft": False, "prerelease": False,
-        "html_url": "https://github.com/tungarix/takvim/releases/tag/v1.10.0",
+        "html_url": f"https://github.com/{depo}/releases/tag/v1.10.0",
         "assets": [
             {"name": "Takvim.exe", "size": 21_000_000, "browser_download_url": f"{taban}/Takvim.exe"},
             {"name": "SHA256SUMS.txt", "size": 90, "browser_download_url": f"{taban}/SHA256SUMS.txt"},
@@ -76,10 +78,15 @@ def _release(**degisiklik):
 
 
 def test_gecerli_release_cozulur():
-    y = yayin_coz(_release(), DEPO)
+    y = yayin_coz(_release(), DEPOLAR)
     assert y is not None
     assert (y.surum, y.exe_boyut) == ("1.10.0", 21_000_000)
     assert y.exe_url.endswith("/Takvim.exe") and y.ozet_url.endswith("/SHA256SUMS.txt")
+
+
+def test_sayfa_yedek_adresi_eski_depoyu_kullanir():
+    y = yayin_coz(_release(html_url="https://evil.example/x"), DEPOLAR)
+    assert y is not None and y.sayfa_url == f"https://github.com/{ESKI_DEPO}/releases"
 
 
 @pytest.mark.parametrize("degisiklik", [
@@ -91,35 +98,38 @@ def test_gecerli_release_cozulur():
     {"assets": []},
 ])
 def test_uygunsuz_release_teklif_edilmez(degisiklik):
-    assert yayin_coz(_release(**degisiklik), DEPO) is None
+    assert yayin_coz(_release(**degisiklik), DEPOLAR) is None
 
 
 def test_govde_sozluk_degilse_teklif_yok():
-    assert yayin_coz([1, 2], DEPO) is None
-    assert yayin_coz("x", DEPO) is None
+    assert yayin_coz([1, 2], DEPOLAR) is None
+    assert yayin_coz("x", DEPOLAR) is None
 
 
 def test_beklenen_ada_sahip_varlik_sart():
     # Başka adlı exe (Takvim-1.10.0.exe) sessizce kabul edilmez: sözleşme sabit ad.
     r = _release()
     r["assets"][0]["name"] = "Takvim-1.10.0.exe"
-    assert yayin_coz(r, DEPO) is None
+    assert yayin_coz(r, DEPOLAR) is None
     r = _release()
     r["assets"].pop(1)
-    assert yayin_coz(r, DEPO) is None
+    assert yayin_coz(r, DEPOLAR) is None
 
 
 @pytest.mark.parametrize("boyut", [0, -5, MAKS_EXE_BAYT + 1, "21", True, None, 1.5])
 def test_gecersiz_boyut_reddedilir(boyut):
     r = _release()
     r["assets"][0]["size"] = boyut
-    assert yayin_coz(r, DEPO) is None
+    assert yayin_coz(r, DEPOLAR) is None
 
 
 @pytest.mark.parametrize("adres", [
     "http://github.com/tungarix/takvim/releases/download/v1.10.0/Takvim.exe",  # http
     "https://evil.example/Takvim.exe",  # başka sunucu
     "https://github.com/baskasi/depo/releases/download/v1/Takvim.exe",  # başka depo
+    "https://github.com/evil/takvim/releases/download/v1/Takvim.exe",
+    "https://github.com/aktenak-evil/takvim/releases/download/v1/Takvim.exe",
+    "https://github.com/Aktenak/takvimx/releases/download/v1/Takvim.exe",
     "https://user:pw@github.com/tungarix/takvim/releases/download/v1/Takvim.exe",
     "https://github.com.evil.example/tungarix/takvim/releases/download/v1/Takvim.exe",
     "file:///C:/Takvim.exe",
@@ -128,19 +138,19 @@ def test_gecersiz_boyut_reddedilir(boyut):
 def test_izinsiz_adres_reddedilir(adres):
     r = _release()
     r["assets"][0]["browser_download_url"] = adres
-    assert yayin_coz(r, DEPO) is None
+    assert yayin_coz(r, DEPOLAR) is None
 
 
 def test_bilinen_depolama_sunucusu_kabul_edilir():
     r = _release()
     r["assets"][0]["browser_download_url"] = "https://objects.githubusercontent.com/x/Takvim.exe"
-    assert yayin_coz(r, DEPO) is not None
+    assert yayin_coz(r, DEPOLAR) is not None
 
 
 def test_ayni_adli_ikinci_varlik_yok_sayilir():
     r = _release()
     r["assets"].append({"name": "Takvim.exe", "size": 5, "browser_download_url": "https://evil.example/x"})
-    assert yayin_coz(r, DEPO).exe_boyut == 21_000_000  # ilk eşleşme
+    assert yayin_coz(r, DEPOLAR).exe_boyut == 21_000_000  # ilk eşleşme
 
 
 # ---------------------------------------------------------------------------
@@ -174,6 +184,7 @@ class _Sahte:
     def __init__(self) -> None:
         self.istekler: list[tuple[str, dict]] = []
         self.release_durum = 200
+        self.depo_durum: dict[str, int] = {}
         self.release_govde: bytes | None = None
         self.etag = '"v1"'
         self.exe = YENI_EXE
@@ -210,8 +221,9 @@ def sahte():
         def do_GET(self):
             s.istekler.append((self.path, dict(self.headers)))
             if self.path.endswith("/releases/latest"):
-                if s.release_durum != 200:
-                    self.send_response(s.release_durum)
+                durum = s.depo_durum.get(self.path, s.release_durum)
+                if durum != 200:
+                    self.send_response(durum)
                     self.send_header("Content-Length", "0")
                     self.end_headers()
                     return
@@ -289,6 +301,24 @@ def test_404_uygun_surum_yok(sahte):
     assert _ag(sahte).son_yayin()[:2] == ("yok", None)
 
 
+def test_birincil_404_yedek_depoya_duser(sahte):
+    sahte.depo_durum[f"/repos/{DEPO}/releases/latest"] = 404
+    durum, y, etag = _ag(sahte).son_yayin()
+    assert durum == "yeni" and y is not None and y.surum == "1.10.0" and etag == '"v1"'
+    assert [yol for yol, _ in sahte.istekler] == [
+        f"/repos/{DEPO}/releases/latest",
+        f"/repos/{ESKI_DEPO}/releases/latest",
+    ]
+
+
+@pytest.mark.parametrize("kod", [500, 403])
+def test_birincil_hatada_yedek_depoya_dusmez(sahte, kod):
+    sahte.depo_durum[f"/repos/{DEPO}/releases/latest"] = kod
+    with pytest.raises(GuncellemeHatasi):
+        _ag(sahte).son_yayin()
+    assert [yol for yol, _ in sahte.istekler] == [f"/repos/{DEPO}/releases/latest"]
+
+
 @pytest.mark.parametrize("kod", [403, 429])
 def test_limit_hatasi(sahte, kod):
     sahte.release_durum = kod
@@ -345,7 +375,7 @@ def test_izinsiz_yonlendirme_reddedilir(sahte):
 # ---------------------------------------------------------------------------
 
 def _yayin(sahte, boyut=None):
-    return yayin_coz(json.loads(sahte.release_json(boyut=boyut)), DEPO, frozenset({"127.0.0.1"}))
+    return yayin_coz(json.loads(sahte.release_json(boyut=boyut)), DEPOLAR, frozenset({"127.0.0.1"}))
 
 
 def test_dogru_dosya_indirilir_ve_dogrulanir(sahte, tmp_path):
@@ -679,6 +709,9 @@ def test_sonsuz_akis_bildirilen_boyutta_kesilir(tmp_path, monkeypatch):
     "https://github.com/tungarix/takvim/releases/%2e%2e/%2e%2e/evil",
     "https://github.com/tungarix/takvim/releases/a%2Fb",
     "https://github.com:8443/tungarix/takvim/releases/download/v1/Takvim.exe",
+    "https://github.com/evil/takvim/releases/download/v1/Takvim.exe",
+    "https://github.com/aktenak-evil/takvim/releases/download/v1/Takvim.exe",
+    "https://github.com/Aktenak/takvimx/releases/download/v1/Takvim.exe",
     "https://api.github.com\t/x",
     "https://api.github.com/x y",
     "https://api.github.com/x\r\nX: y",
@@ -689,19 +722,24 @@ def test_sonsuz_akis_bildirilen_boyutta_kesilir(tmp_path, monkeypatch):
 def test_adres_denetimi_ayristirici_farklarini_kapatir(adres):
     from guncelleme.saf import adres_uygun
 
-    assert adres_uygun(adres, DEPO, frozenset()) is False
+    assert adres_uygun(adres, DEPOLAR, frozenset()) is False
 
 
 def test_adres_denetimi_mesru_adresleri_kabul_eder():
     from guncelleme.saf import adres_uygun
 
     for a in (
+        "https://api.github.com/repos/Aktenak/takvim/releases/latest",
         "https://api.github.com/repos/tungarix/takvim/releases/latest",
+        "https://github.com/Aktenak/takvim/releases/download/v1.10.0/Takvim.exe",
         "https://github.com/tungarix/takvim/releases/download/v1.10.0/Takvim.exe",
+        "https://github.com/aktenak/takvim/releases/download/v1.10.0/Takvim.exe",
+        "https://github.com/aktenak/takvim/releases/tag/v1.10.0",
+        "https://github.com:443/Aktenak/takvim/releases/download/v1.10.0/Takvim.exe",
         "https://github.com:443/tungarix/takvim/releases/download/v1.10.0/Takvim.exe",
         "https://objects.githubusercontent.com/github-production-release-asset/1/2?X-Amz=abc&response-content-disposition=attachment",
     ):
-        assert adres_uygun(a, DEPO, frozenset()) is True, a
+        assert adres_uygun(a, DEPOLAR, frozenset()) is True, a
 
 
 def test_tamamla_ozet_tutmazsa_eskiye_dokunmaz_ve_ikinci_kez_acmaz(exeler):
