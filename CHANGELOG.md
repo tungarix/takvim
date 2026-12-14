@@ -7,6 +7,11 @@ GitHub [Releases](https://github.com/tungarix/takvim/releases) sayfasında
 
 ## [Yayınlanmamış]
 
+## [1.11.1] - 2026-12-14
+
+### Değişti
+- Uygulama içi güncelleme, yayınların yeni adresi **github.com/Aktenak** altında da çalışır (depo Aktenak organizasyonuna taşınacak); eski adres de kabul edilmeye devam eder. Başka değişiklik yok.
+
 ## [1.11.0] - 2026-11-19
 
 ### Eklendi
